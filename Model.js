@@ -1343,15 +1343,32 @@ class IcsParser {
       else masters.push(parsedEvents[i2])
     }
 
+    // An override is an event of its own, at its own date: RECURRENCE-ID only
+    // names the slot of the series it replaces, which may be outside the window.
     var overridesByUid = {}
     for (var i3 = 0; i3 < overrides.length; i3++) {
       var override = overrides[i3]
-      if (!override.uid) continue
-      overridesByUid[override.uid] = overridesByUid[override.uid] || []
-      overridesByUid[override.uid].push(override)
+      overridesByUid[override.uid] = overridesByUid[override.uid] || {}
+      overridesByUid[override.uid][override.recurrenceId] = override
     }
 
     var result = []
+    function emitEvent(source, start, end) {
+      if (IcsParser.declinedByOwner(source, owners)) return
+      result.push({
+        uid: source.uid,
+        title: source.title,
+        start: start,
+        end: end,
+        allDay: source.allDay === true,
+        meetUrl: source.meetUrl || null,
+        location: source.location || "",
+        description: source.description || "",
+        calendarColor: source.calendarColor || (options && options.calendarColor) || null,
+        feedLabel: (options && options.feedLabel) || null
+      })
+    }
+
     for (var masterIndex = 0; masterIndex < masters.length; masterIndex++) {
       var master = masters[masterIndex]
       var occurrenceStarts
@@ -1369,40 +1386,25 @@ class IcsParser {
         occurrenceStarts = [master.start]
       }
 
+      var uidOverrides = overridesByUid[master.uid] || {}
       var exdateSet = {}
-      for (var exIndex = 0; exIndex < (master.exdates || []).length; exIndex++)
+      for (var exIndex = 0; exIndex < (master.exdates || []).length; exIndex++) {
         exdateSet[master.exdates[exIndex]] = true
-
-      var overridesByTime = {}
-      var uidOverrides = overridesByUid[master.uid] || []
-      for (var overrideIndex = 0; overrideIndex < uidOverrides.length; overrideIndex++) {
-        if (uidOverrides[overrideIndex].recurrenceId !== undefined)
-          overridesByTime[uidOverrides[overrideIndex].recurrenceId] = uidOverrides[overrideIndex]
+        delete uidOverrides[master.exdates[exIndex]]
       }
 
       for (var occIndex = 0; occIndex < occurrenceStarts.length; occIndex++) {
         var occStart = occurrenceStarts[occIndex]
         var startMs = occStart.getTime()
-        if (exdateSet[startMs]) continue
-        var overrideEvent = overridesByTime[startMs] || null
-        var source = overrideEvent || master
-        if (IcsParser.declinedByOwner(source, owners)) continue
-        var startDate = overrideEvent ? overrideEvent.start : occStart
-        var endDate = overrideEvent ? overrideEvent.end : new Date(startMs + master.durationMs)
-        if (endDate.getTime() <= startDate.getTime())
-          endDate = new Date(startDate.getTime() + MS_PER_HOUR)
-        result.push({
-          uid: master.uid,
-          title: source.title,
-          start: startDate,
-          end: endDate,
-          allDay: source.allDay === true,
-          meetUrl: source.meetUrl || null,
-          location: source.location || "",
-          description: source.description || "",
-          calendarColor: source.calendarColor || (options && options.calendarColor) || null,
-          feedLabel: (options && options.feedLabel) || null
-        })
+        if (exdateSet[startMs] || uidOverrides[startMs]) continue
+        emitEvent(master, occStart, new Date(startMs + master.durationMs))
+      }
+    }
+
+    for (var uid in overridesByUid) {
+      for (var slot in overridesByUid[uid]) {
+        var moved = overridesByUid[uid][slot]
+        emitEvent(moved, moved.start, moved.end)
       }
     }
     return result

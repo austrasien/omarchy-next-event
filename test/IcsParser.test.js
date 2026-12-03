@@ -202,6 +202,80 @@ describe("IcsParser", () => {
     })
   })
 
+  describe("moved occurrences", () => {
+    // Weekly on Tuesdays at 09:30Z; today is Thursday 3 December, 13:00Z.
+    const NOW = new Date("2026-12-03T13:00:00Z")
+    const parseStarts = (slot, start, end, extra = [], masterExtra = []) =>
+      IcsParser.parse(
+        [
+          "BEGIN:VCALENDAR",
+          "X-WR-CALNAME:me@example.com",
+          "BEGIN:VEVENT",
+          "UID:weekly-1",
+          "DTSTART:20261124T093000Z",
+          "DTEND:20261124T110000Z",
+          "RRULE:FREQ=WEEKLY;BYDAY=TU",
+          "SUMMARY:Review",
+          ...masterExtra,
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:weekly-1",
+          "RECURRENCE-ID:" + slot,
+          "DTSTART:" + start,
+          "DTEND:" + end,
+          "SUMMARY:Review",
+          ...extra,
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ].join("\r\n"),
+        { now: NOW, lookaheadDays: 8 }
+      )
+        .map((e) => e.start.toISOString())
+        .sort()
+
+    it("keeps an occurrence moved from a past day to today, even once over", () => {
+      const starts = parseStarts("20261201T093000Z", "20261203T113000Z", "20261203T121500Z")
+      assert.deepStrictEqual(starts, [
+        "2026-12-03T11:30:00.000Z",
+        "2026-12-08T09:30:00.000Z"
+      ])
+    })
+
+    it("keeps an occurrence brought forward from beyond the window", () => {
+      const starts = parseStarts("20261222T093000Z", "20261204T113000Z", "20261204T121500Z")
+      assert.deepStrictEqual(starts, [
+        "2026-12-04T11:30:00.000Z",
+        "2026-12-08T09:30:00.000Z"
+      ])
+    })
+
+    it("shows an occurrence moved within the window once, at its new date", () => {
+      const starts = parseStarts("20261208T093000Z", "20261209T093000Z", "20261209T100000Z")
+      assert.deepStrictEqual(starts, ["2026-12-09T09:30:00.000Z"])
+    })
+
+    it("hides a moved occurrence the owner declined", () => {
+      const declined = ["ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.com"]
+      assert.deepStrictEqual(
+        parseStarts("20261201T093000Z", "20261203T113000Z", "20261203T121500Z", declined),
+        ["2026-12-08T09:30:00.000Z"]
+      )
+    })
+
+    it("drops a moved occurrence whose slot is excluded by EXDATE", () => {
+      assert.deepStrictEqual(
+        parseStarts(
+          "20261201T093000Z",
+          "20261203T113000Z",
+          "20261203T121500Z",
+          [],
+          ["EXDATE:20261201T093000Z"]
+        ),
+        ["2026-12-08T09:30:00.000Z"]
+      )
+    })
+  })
+
   describe("icsFeedOwner()", () => {
     it("reads the owner address from a Google iCal URL", () => {
       assert.strictEqual(
